@@ -1,50 +1,33 @@
 import { useEffect, useState } from "react";
-import { useNavigate, useSearchParams, Link } from "react-router-dom";
-import { supabase } from "@/integrations/supabase/client";
+import { useNavigate, Link } from "react-router-dom";
+import { lovable } from "@/integrations/lovable";
 import { Button } from "@/components/ui/button";
-import { Input } from "@/components/ui/input";
-import { Label } from "@/components/ui/label";
-import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { GlowOrb } from "@/components/GlowOrb";
 import { Logo } from "@/components/Logo";
 import { toast } from "sonner";
-import { ArrowLeft, Loader2 } from "lucide-react";
+import { ArrowLeft, Loader2, Apple } from "lucide-react";
 import { useAuth } from "@/hooks/useAuth";
 
 export default function Auth() {
-  const [params] = useSearchParams();
   const navigate = useNavigate();
   const { user } = useAuth();
-  const [tab, setTab] = useState(params.get("mode") === "signup" ? "signup" : "login");
-  const [email, setEmail] = useState("");
-  const [password, setPassword] = useState("");
-  const [name, setName] = useState("");
-  const [loading, setLoading] = useState(false);
+  const [loading, setLoading] = useState<"google" | "apple" | null>(null);
 
-  useEffect(() => { if (user) navigate("/dashboard", { replace: true }); }, [user, navigate]);
+  useEffect(() => {
+    if (user) navigate("/dashboard", { replace: true });
+  }, [user, navigate]);
 
-  const handleLogin = async (e: React.FormEvent) => {
-    e.preventDefault();
-    setLoading(true);
-    const { error } = await supabase.auth.signInWithPassword({ email, password });
-    setLoading(false);
-    if (error) return toast.error(error.message);
-    toast.success("Welcome back!");
-    navigate("/dashboard");
-  };
-
-  const handleSignup = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (password.length < 6) return toast.error("Password must be at least 6 characters");
-    setLoading(true);
-    const redirectUrl = `${window.location.origin}/dashboard`;
-    const { error } = await supabase.auth.signUp({
-      email, password,
-      options: { emailRedirectTo: redirectUrl, data: { display_name: name || email.split("@")[0] } },
+  const handleOAuth = async (provider: "google" | "apple") => {
+    setLoading(provider);
+    const result = await lovable.auth.signInWithOAuth(provider, {
+      redirect_uri: `${window.location.origin}/dashboard`,
     });
-    setLoading(false);
-    if (error) return toast.error(error.message);
-    toast.success("Account created! Logging you in…");
+    if (result.error) {
+      setLoading(null);
+      toast.error(result.error.message || `Could not sign in with ${provider}`);
+      return;
+    }
+    if (result.redirected) return; // browser is navigating away
     navigate("/dashboard");
   };
 
@@ -59,50 +42,53 @@ export default function Auth() {
       <div className="w-full max-w-md relative">
         <div className="flex justify-center mb-6"><Logo /></div>
         <div className="glass rounded-3xl p-8 gradient-border">
-          <Tabs value={tab} onValueChange={setTab}>
-            <TabsList className="grid grid-cols-2 w-full mb-6 bg-secondary/50">
-              <TabsTrigger value="login">Login</TabsTrigger>
-              <TabsTrigger value="signup">Sign up</TabsTrigger>
-            </TabsList>
+          <h1 className="font-display text-2xl font-bold text-center mb-2">Welcome to ExamForge AI</h1>
+          <p className="text-center text-sm text-muted-foreground mb-8">
+            Sign in to start generating question papers
+          </p>
 
-            <TabsContent value="login">
-              <form onSubmit={handleLogin} className="space-y-4">
-                <div>
-                  <Label htmlFor="li-email">Email</Label>
-                  <Input id="li-email" type="email" required value={email} onChange={(e) => setEmail(e.target.value)} placeholder="you@example.com" />
-                </div>
-                <div>
-                  <Label htmlFor="li-pw">Password</Label>
-                  <Input id="li-pw" type="password" required value={password} onChange={(e) => setPassword(e.target.value)} placeholder="••••••••" />
-                </div>
-                <Button type="submit" disabled={loading} className="w-full btn-gradient text-white border-0 h-11">
-                  {loading ? <Loader2 className="h-4 w-4 animate-spin" /> : "Login"}
-                </Button>
-              </form>
-            </TabsContent>
+          <div className="space-y-3">
+            <Button
+              onClick={() => handleOAuth("google")}
+              disabled={loading !== null}
+              variant="outline"
+              className="w-full h-12 gap-3 text-base"
+            >
+              {loading === "google" ? (
+                <Loader2 className="h-5 w-5 animate-spin" />
+              ) : (
+                <svg className="h-5 w-5" viewBox="0 0 24 24" aria-hidden="true">
+                  <path fill="#4285F4" d="M22.56 12.25c0-.78-.07-1.53-.2-2.25H12v4.26h5.92c-.26 1.37-1.04 2.53-2.21 3.31v2.77h3.57c2.08-1.92 3.28-4.74 3.28-8.09z"/>
+                  <path fill="#34A853" d="M12 23c2.97 0 5.46-.98 7.28-2.66l-3.57-2.77c-.99.66-2.23 1.06-3.71 1.06-2.86 0-5.29-1.93-6.16-4.53H2.18v2.84C3.99 20.53 7.7 23 12 23z"/>
+                  <path fill="#FBBC05" d="M5.84 14.1c-.22-.66-.35-1.36-.35-2.1s.13-1.44.35-2.1V7.07H2.18C1.43 8.55 1 10.22 1 12s.43 3.45 1.18 4.93l3.66-2.83z"/>
+                  <path fill="#EA4335" d="M12 5.38c1.62 0 3.06.56 4.21 1.64l3.15-3.15C17.45 2.09 14.97 1 12 1 7.7 1 3.99 3.47 2.18 7.07l3.66 2.83c.87-2.6 3.3-4.52 6.16-4.52z"/>
+                </svg>
+              )}
+              Continue with Google
+            </Button>
 
-            <TabsContent value="signup">
-              <form onSubmit={handleSignup} className="space-y-4">
-                <div>
-                  <Label htmlFor="su-name">Display name</Label>
-                  <Input id="su-name" value={name} onChange={(e) => setName(e.target.value)} placeholder="Your name" />
-                </div>
-                <div>
-                  <Label htmlFor="su-email">Email</Label>
-                  <Input id="su-email" type="email" required value={email} onChange={(e) => setEmail(e.target.value)} placeholder="you@example.com" />
-                </div>
-                <div>
-                  <Label htmlFor="su-pw">Password</Label>
-                  <Input id="su-pw" type="password" required minLength={6} value={password} onChange={(e) => setPassword(e.target.value)} placeholder="At least 6 characters" />
-                </div>
-                <Button type="submit" disabled={loading} className="w-full btn-gradient text-white border-0 h-11">
-                  {loading ? <Loader2 className="h-4 w-4 animate-spin" /> : "Create account"}
-                </Button>
-              </form>
-            </TabsContent>
-          </Tabs>
+            <Button
+              onClick={() => handleOAuth("apple")}
+              disabled={loading !== null}
+              variant="outline"
+              className="w-full h-12 gap-3 text-base"
+            >
+              {loading === "apple" ? (
+                <Loader2 className="h-5 w-5 animate-spin" />
+              ) : (
+                <Apple className="h-5 w-5" />
+              )}
+              Continue with Apple
+            </Button>
+          </div>
+
+          <p className="text-center text-xs text-muted-foreground mt-8">
+            You'll choose your username after signing in.
+          </p>
         </div>
-        <p className="text-center text-xs text-muted-foreground mt-4">By continuing you agree to ExamForge AI's terms.</p>
+        <p className="text-center text-xs text-muted-foreground mt-4">
+          By continuing you agree to ExamForge AI's terms.
+        </p>
       </div>
     </div>
   );

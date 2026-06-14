@@ -15,6 +15,7 @@ import {
 import {
   Plus, FileText, Eye, Download, Trash2, Sparkles, Linkedin, FileQuestion, Calendar,
 } from "lucide-react";
+import { UsernamePrompt } from "@/components/UsernamePrompt";
 import { downloadPaperPdf, QuestionPaper, AnswerItem } from "@/lib/pdf";
 
 interface Paper {
@@ -34,10 +35,10 @@ export default function Dashboard() {
     (async () => {
       const [{ data: papersData }, { data: profile }] = await Promise.all([
         supabase.from("generated_papers").select("id,title,subject,difficulty,created_at,question_paper,answer_key").order("created_at", { ascending: false }),
-        supabase.from("profiles").select("display_name").eq("id", user.id).maybeSingle(),
+        supabase.from("profiles").select("username,display_name").eq("id", user.id).maybeSingle(),
       ]);
       setPapers((papersData ?? []) as unknown as Paper[]);
-      setDisplayName(profile?.display_name ?? user.email?.split("@")[0] ?? "");
+      setDisplayName(profile?.username ?? profile?.display_name ?? user.email?.split("@")[0] ?? "there");
       setLoading(false);
     })();
   }, [user]);
@@ -58,8 +59,10 @@ export default function Dashboard() {
   return (
     <div className="min-h-screen relative overflow-hidden">
       <Navbar variant="app" />
+      <UsernamePrompt onSet={(u) => setDisplayName(u)} />
       <GlowOrb className="-top-40 -left-40" color="blue" size={500} />
       <GlowOrb className="-top-20 -right-20" color="violet" size={400} />
+
 
       <main className="container pt-32 pb-10 relative">
         {/* Welcome */}

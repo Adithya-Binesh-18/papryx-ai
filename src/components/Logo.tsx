@@ -1,5 +1,5 @@
 import { Link } from "react-router-dom";
-import logoMark from "@/assets/logo-mark.png.asset.json";
+import logoMark from "@/assets/logo-markup.png";
 
 export const Logo = ({ to = "/" }: { to?: string }) => (
   <Link to={to} className="flex items-center gap-2 group">

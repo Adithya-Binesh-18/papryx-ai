@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import logoMark from "@/assets/logo-mark.png.asset.json";
+import logoMark from "@/assets/logo-markup.png";
 
 export const SplashLoader = ({ onDone }: { onDone?: () => void }) => {
   const [leaving, setLeaving] = useState(false);

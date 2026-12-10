@@ -1,0 +1,13 @@
+{
+  "projectId": "73572227",
+  "functions": {
+    "extract-paper": {
+      "hasChanged": false,
+      "hash": "61867ef4b4d6f6e76a9087fb4490ccbfb76e0925e7a787a4766ad4fe969f914e"
+    },
+    "generate-paper": {
+      "hasChanged": false,
+      "hash": "e95d95dd535dcf1803d89d92df4084f011a6365e4b8da341cfecf7bf24e3a407"
+    }
+  }
+}

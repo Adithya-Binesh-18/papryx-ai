@@ -6,6 +6,21 @@ const corsHeaders = {
   "Access-Control-Allow-Headers": "authorization, x-client-info, apikey, content-type",
 };
 
+async function isMaintenanceActive(): Promise<boolean> {
+  const { createClient } = await import("https://esm.sh/@supabase/supabase-js@2");
+  const supabase = createClient(
+    Deno.env.get("SUPABASE_URL") ?? "",
+    Deno.env.get("SUPABASE_SERVICE_ROLE_KEY") ?? ""
+  );
+  const { data } = await supabase
+    .schema("public")
+    .from("app_settings")
+    .select("value")
+    .eq("key", "maintenance")
+    .maybeSingle();
+  return !!(data?.value as any)?.enabled;
+}
+
 const SYSTEM_PROMPT = `You are ExamForge AI, an expert exam paper designer for schools, colleges and universities.
 
 Your job: produce a professional, well-structured question paper plus a separate answer key, returned via the provided tool call.
@@ -126,6 +141,28 @@ const TOOL = {
 
 serve(async (req) => {
   if (req.method === "OPTIONS") return new Response(null, { headers: corsHeaders });
+  if (await isMaintenanceActive()) {
+    const authHeaderEarly = req.headers.get("Authorization");
+    if (!authHeaderEarly) {
+      return new Response(JSON.stringify({ error: "Papryx AI is under maintenance. Please try again later." }), {
+        status: 503,
+        headers: { ...corsHeaders, "Content-Type": "application/json" },
+      });
+    }
+    const adminCheck = createClient(Deno.env.get("SUPABASE_URL")!, Deno.env.get("SUPABASE_ANON_KEY")!);
+    const { data: { user: earlyUser } } = await adminCheck.auth.getUser(authHeaderEarly.replace("Bearer ", ""));
+    let earlyIsAdmin = false;
+    if (earlyUser) {
+      const { data: prof } = await adminCheck.from("profiles").select("role").eq("id", earlyUser.id).maybeSingle();
+      earlyIsAdmin = prof?.role === "admin";
+    }
+    if (!earlyIsAdmin) {
+      return new Response(JSON.stringify({ error: "Papryx AI is under maintenance. Please try again later." }), {
+        status: 503,
+        headers: { ...corsHeaders, "Content-Type": "application/json" },
+      });
+    }
+  }
 
   try {
     const authHeader = req.headers.get("Authorization");

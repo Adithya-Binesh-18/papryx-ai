@@ -2,11 +2,13 @@ import { Logo } from "@/components/Logo";
 import { Button } from "@/components/ui/button";
 import { Link } from "react-router-dom";
 import { useAuth } from "@/hooks/useAuth";
+import { useAdmin } from "@/hooks/useAdmin";
 
 interface Props { variant?: "landing" | "app" }
 
 export const Navbar = ({ variant = "landing" }: Props) => {
   const { user, signOut } = useAuth();
+  const { isAdmin } = useAdmin();
   return (
     <header className="fixed top-0 inset-x-0 z-50">
       <div className="container py-4">
@@ -26,6 +28,11 @@ export const Navbar = ({ variant = "landing" }: Props) => {
                 <Button asChild variant="ghost" size="sm" className="hidden sm:inline-flex">
                   <Link to="/dashboard">Dashboard</Link>
                 </Button>
+                {isAdmin && (
+                  <Button asChild variant="ghost" size="sm" className="hidden sm:inline-flex">
+                    <Link to="/admin">Admin</Link>
+                  </Button>
+                )}
                 <Button onClick={() => signOut()} variant="outline" size="sm">Logout</Button>
               </>
             ) : (

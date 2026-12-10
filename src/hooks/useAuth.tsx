@@ -25,6 +25,10 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       setSession(session);
       setUser(session?.user ?? null);
       setLoading(false);
+    }).catch(() => {
+      setSession(null);
+      setUser(null);
+      setLoading(false);
     });
     return () => sub.subscription.unsubscribe();
   }, []);

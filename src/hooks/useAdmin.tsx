@@ -49,19 +49,25 @@ export function AdminProvider({ children }: { children: ReactNode }) {
   useEffect(() => {
     let active = true;
     (async () => {
-      const { data: { user } } = await supabase.auth.getUser();
-      let admin = false;
-      if (user) {
-        const { data: profile } = await supabase
-          .from("profiles")
-          .select("role")
-          .eq("id", user.id)
-          .maybeSingle();
-        admin = profile?.role === "admin";
-        if (admin && active) setIsAdmin(true);
+      try {
+        const { data: { user }, error: userError } = await supabase.auth.getUser();
+        if (userError) throw userError;
+        if (user) {
+          const { data: profile, error: profileError } = await supabase
+            .from("profiles")
+            .select("role")
+            .eq("id", user.id)
+            .maybeSingle();
+          if (profileError) throw profileError;
+          if (profile?.role === "admin" && active) setIsAdmin(true);
+        }
+        await refresh();
+      } catch {
+        // Fail open: show the app with default settings rather than a blank page
+        if (active) setMaintenance((m) => m ?? { ...DEFAULTS });
+      } finally {
+        if (active) setLoading(false);
       }
-      await refresh();
-      if (active) setLoading(false);
     })();
     return () => { active = false; };
   }, []);

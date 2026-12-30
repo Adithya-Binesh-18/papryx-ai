@@ -1,23 +1,30 @@
+
 import "https://deno.land/x/xhr@0.1.0/mod.ts";
 import { serve } from "https://deno.land/std@0.190.0/http/server.ts";
 
 const corsHeaders = {
   "Access-Control-Allow-Origin": "*",
-  "Access-Control-Allow-Headers": "authorization, x-client-info, apikey, content-type",
+  "Access-Control-Allow-Headers":
+    "authorization, x-client-info, apikey, content-type",
 };
 
 async function isMaintenanceActive(): Promise<boolean> {
-  const { createClient } = await import("https://esm.sh/@supabase/supabase-js@2");
+  const { createClient } = await import(
+    "https://esm.sh/@supabase/supabase-js@2"
+  );
+
   const supabase = createClient(
     Deno.env.get("SUPABASE_URL") ?? "",
     Deno.env.get("SUPABASE_SERVICE_ROLE_KEY") ?? ""
   );
+
   const { data } = await supabase
     .schema("public")
     .from("app_settings")
     .select("value")
     .eq("key", "maintenance")
     .maybeSingle();
+
   return !!(data?.value as any)?.enabled;
 }
 
@@ -68,7 +75,8 @@ const TOOL = {
   type: "function",
   function: {
     name: "submit_question_paper",
-    description: "Return the generated question paper and answer key in structured form.",
+    description:
+      "Return the generated question paper and answer key in structured form.",
     parameters: {
       type: "object",
       properties: {
@@ -80,7 +88,10 @@ const TOOL = {
             course: { type: "string" },
             totalMarks: { type: "number" },
             duration: { type: "string" },
-            instructions: { type: "array", items: { type: "string" } },
+            instructions: {
+              type: "array",
+              items: { type: "string" },
+            },
             sections: {
               type: "array",
               items: {
@@ -93,18 +104,35 @@ const TOOL = {
                     items: {
                       type: "object",
                       properties: {
-                        number: { type: "string", description: "Main question number only, e.g. '9' or '10'." },
-                        text: { type: "string", description: "Question text, or a short shared stem when sub_questions is used. Leave empty if all content is in sub_questions." },
-                        marks: { type: "number", description: "Total marks for this question. Optional when sub_questions provide per-part marks." },
+                        number: {
+                          type: "string",
+                          description:
+                            "Main question number only, e.g. '9' or '10'.",
+                        },
+                        text: {
+                          type: "string",
+                          description:
+                            "Question text, or a short shared stem when sub_questions is used. Leave empty if all content is in sub_questions.",
+                        },
+                        marks: {
+                          type: "number",
+                          description:
+                            "Total marks for this question. Optional when sub_questions provide per-part marks.",
+                        },
                         type: { type: "string" },
-                        or_with_next: { type: "boolean", description: "Set true on the first of an either/or pair so an OR divider is shown before the next question." },
+                        or_with_next: {
+                          type: "boolean",
+                          description:
+                            "Set true on the first of an either/or pair so an OR divider is shown before the next question.",
+                        },
                         sub_questions: {
                           type: "array",
-                          description: "Up to 3 sub-parts. Each carries its own marks. Use this instead of embedding (a)/(b) in text.",
+                          description:
+                            "Up to 3 sub-parts. Each carries its own marks.",
                           items: {
                             type: "object",
                             properties: {
-                              label: { type: "string", description: "Lowercase letter like 'a', 'b', 'c'." },
+                              label: { type: "string" },
                               text: { type: "string" },
                               marks: { type: "number" },
                             },
@@ -139,65 +167,196 @@ const TOOL = {
   },
 };
 
+// Convert the existing OpenAI-style schema to Gemini schema format.
+function toGeminiSchema(schema: any): any {
+  const result: any = {};
+
+  if (schema.type) {
+    result.type = schema.type.toUpperCase();
+  }
+
+  if (schema.description) {
+    result.description = schema.description;
+  }
+
+  if (schema.required) {
+    result.required = schema.required;
+  }
+
+  if (schema.enum) {
+    result.enum = schema.enum;
+  }
+
+  if (schema.properties) {
+    result.properties = Object.fromEntries(
+      Object.entries(schema.properties).map(([key, value]) => [
+        key,
+        toGeminiSchema(value),
+      ])
+    );
+  }
+
+  if (schema.items) {
+    result.items = toGeminiSchema(schema.items);
+  }
+
+  return result;
+}
+
 serve(async (req) => {
-  if (req.method === "OPTIONS") return new Response(null, { headers: corsHeaders });
-  if (await isMaintenanceActive()) {
-    const authHeaderEarly = req.headers.get("Authorization");
-    if (!authHeaderEarly) {
-      return new Response(JSON.stringify({ error: "Papryx AI is under maintenance. Please try again later." }), {
-        status: 503,
-        headers: { ...corsHeaders, "Content-Type": "application/json" },
-      });
-    }
-    const adminCheck = createClient(Deno.env.get("SUPABASE_URL")!, Deno.env.get("SUPABASE_ANON_KEY")!);
-    const { data: { user: earlyUser } } = await adminCheck.auth.getUser(authHeaderEarly.replace("Bearer ", ""));
-    let earlyIsAdmin = false;
-    if (earlyUser) {
-      const { data: prof } = await adminCheck.from("profiles").select("role").eq("id", earlyUser.id).maybeSingle();
-      earlyIsAdmin = prof?.role === "admin";
-    }
-    if (!earlyIsAdmin) {
-      return new Response(JSON.stringify({ error: "Papryx AI is under maintenance. Please try again later." }), {
-        status: 503,
-        headers: { ...corsHeaders, "Content-Type": "application/json" },
-      });
-    }
+  if (req.method === "OPTIONS") {
+    return new Response(null, { headers: corsHeaders });
   }
 
   try {
-    const authHeader = req.headers.get("Authorization");
-    if (!authHeader) {
-      return new Response(JSON.stringify({ error: "Unauthorized" }), {
-        status: 401, headers: { ...corsHeaders, "Content-Type": "application/json" },
-      });
+    // Maintenance mode check
+    if (await isMaintenanceActive()) {
+      const authHeaderEarly = req.headers.get("Authorization");
+
+      if (!authHeaderEarly) {
+        return new Response(
+          JSON.stringify({
+            error:
+              "Papryx AI is under maintenance. Please try again later.",
+          }),
+          {
+            status: 503,
+            headers: {
+              ...corsHeaders,
+              "Content-Type": "application/json",
+            },
+          }
+        );
+      }
+
+      const { createClient } = await import(
+        "https://esm.sh/@supabase/supabase-js@2"
+      );
+
+      const adminCheck = createClient(
+        Deno.env.get("SUPABASE_URL")!,
+        Deno.env.get("SUPABASE_ANON_KEY")!
+      );
+
+      const {
+        data: { user: earlyUser },
+      } = await adminCheck.auth.getUser(
+        authHeaderEarly.replace("Bearer ", "")
+      );
+
+      let earlyIsAdmin = false;
+
+      if (earlyUser) {
+        const { data: prof } = await adminCheck
+          .from("profiles")
+          .select("role")
+          .eq("id", earlyUser.id)
+          .maybeSingle();
+
+        earlyIsAdmin = prof?.role === "admin";
+      }
+
+      if (!earlyIsAdmin) {
+        return new Response(
+          JSON.stringify({
+            error:
+              "Papryx AI is under maintenance. Please try again later.",
+          }),
+          {
+            status: 503,
+            headers: {
+              ...corsHeaders,
+              "Content-Type": "application/json",
+            },
+          }
+        );
+      }
     }
-    const { createClient } = await import("https://esm.sh/@supabase/supabase-js@2");
+
+    // Authentication
+    const authHeader = req.headers.get("Authorization");
+
+    if (!authHeader) {
+      return new Response(
+        JSON.stringify({ error: "Unauthorized" }),
+        {
+          status: 401,
+          headers: {
+            ...corsHeaders,
+            "Content-Type": "application/json",
+          },
+        }
+      );
+    }
+
+    const { createClient } = await import(
+      "https://esm.sh/@supabase/supabase-js@2"
+    );
+
     const supabaseAuth = createClient(
       Deno.env.get("SUPABASE_URL")!,
-      Deno.env.get("SUPABASE_ANON_KEY")!,
+      Deno.env.get("SUPABASE_ANON_KEY")!
     );
-    const { data: { user }, error: authError } = await supabaseAuth.auth.getUser(
-      authHeader.replace("Bearer ", ""),
+
+    const {
+      data: { user },
+      error: authError,
+    } = await supabaseAuth.auth.getUser(
+      authHeader.replace("Bearer ", "")
     );
+
     if (authError || !user) {
-      return new Response(JSON.stringify({ error: "Unauthorized" }), {
-        status: 401, headers: { ...corsHeaders, "Content-Type": "application/json" },
-      });
+      return new Response(
+        JSON.stringify({ error: "Unauthorized" }),
+        {
+          status: 401,
+          headers: {
+            ...corsHeaders,
+            "Content-Type": "application/json",
+          },
+        }
+      );
     }
 
-    const LOVABLE_API_KEY = Deno.env.get("LOVABLE_API_KEY");
-    if (!LOVABLE_API_KEY) throw new Error("LOVABLE_API_KEY not configured");
+    // Gemini API key
+    const GEMINI_API_KEY = Deno.env.get("GEMINI_API_KEY");
+
+    if (!GEMINI_API_KEY) {
+      throw new Error("GEMINI_API_KEY not configured");
+    }
 
     const body = await req.json();
+
     const {
-      mode, subject, course, modules, examType, difficulty, questionTypes,
-      totalMarks, numQuestions, syllabus, previousPaper, customPrompt, additional,
+      mode,
+      subject,
+      course,
+      modules,
+      examType,
+      difficulty,
+      questionTypes,
+      totalMarks,
+      numQuestions,
+      syllabus,
+      previousPaper,
+      customPrompt,
+      additional,
     } = body ?? {};
 
     if (!subject && !syllabus && !previousPaper && !customPrompt) {
-      return new Response(JSON.stringify({ error: "Provide a syllabus, previous paper, or custom prompt" }), {
-        status: 400, headers: { ...corsHeaders, "Content-Type": "application/json" },
-      });
+      return new Response(
+        JSON.stringify({
+          error:
+            "Provide a syllabus, previous paper, or custom prompt",
+        }),
+        {
+          status: 400,
+          headers: {
+            ...corsHeaders,
+            "Content-Type": "application/json",
+          },
+        }
+      );
     }
 
     const userMsg = `
@@ -221,58 +380,146 @@ ${additional ? `ADDITIONAL INSTRUCTIONS:\n${additional}\n` : ""}
 Now produce the paper plus answer key by calling submit_question_paper.
 `.trim();
 
-    const aiResp = await fetch("https://ai.gateway.lovable.dev/v1/chat/completions", {
-      method: "POST",
-      headers: {
-        Authorization: `Bearer ${LOVABLE_API_KEY}`,
-        "Content-Type": "application/json",
-      },
-      body: JSON.stringify({
-        model: "google/gemini-2.5-pro",
-        messages: [
-          { role: "system", content: SYSTEM_PROMPT },
-          { role: "user", content: userMsg },
-        ],
-        tools: [TOOL],
-        tool_choice: { type: "function", function: { name: "submit_question_paper" } },
-      }),
-    });
+    // Gemini function declaration
+    const functionDeclaration = {
+      name: TOOL.function.name,
+      description: TOOL.function.description,
+      parameters: toGeminiSchema(TOOL.function.parameters),
+    };
+
+    // Direct Gemini API request
+    const aiResp = await fetch(
+      "https://generativelanguage.googleapis.com/v1beta/models/gemini-3.8-flash:generateContent",
+      {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          "x-goog-api-key": GEMINI_API_KEY,
+        },
+        body: JSON.stringify({
+          systemInstruction: {
+            parts: [{ text: SYSTEM_PROMPT }],
+          },
+          contents: [
+            {
+              role: "user",
+              parts: [{ text: userMsg }],
+            },
+          ],
+          tools: [
+            {
+              functionDeclarations: [functionDeclaration],
+            },
+          ],
+          toolConfig: {
+            functionCallingConfig: {
+              mode: "ANY",
+              allowedFunctionNames: [
+                "submit_question_paper",
+              ],
+            },
+          },
+        }),
+      }
+    );
 
     if (aiResp.status === 429) {
-      return new Response(JSON.stringify({ error: "Rate limit reached. Please try again in a moment." }), {
-        status: 429, headers: { ...corsHeaders, "Content-Type": "application/json" },
-      });
+      return new Response(
+        JSON.stringify({
+          error:
+            "Gemini rate limit reached. Please try again shortly.",
+        }),
+        {
+          status: 429,
+          headers: {
+            ...corsHeaders,
+            "Content-Type": "application/json",
+          },
+        }
+      );
     }
-    if (aiResp.status === 402) {
-      return new Response(JSON.stringify({ error: "AI credits exhausted. Please add credits to your workspace." }), {
-        status: 402, headers: { ...corsHeaders, "Content-Type": "application/json" },
-      });
-    }
+
     if (!aiResp.ok) {
-      const t = await aiResp.text();
-      console.error("AI error", aiResp.status, t);
-      return new Response(JSON.stringify({ error: "AI generation failed" }), {
-        status: 500, headers: { ...corsHeaders, "Content-Type": "application/json" },
-      });
+      const errorText = await aiResp.text();
+
+      console.error(
+        "Gemini API error:",
+        aiResp.status,
+        errorText
+      );
+
+      return new Response(
+        JSON.stringify({
+          error: "AI generation failed",
+        }),
+        {
+          status: 500,
+          headers: {
+            ...corsHeaders,
+            "Content-Type": "application/json",
+          },
+        }
+      );
     }
 
     const data = await aiResp.json();
-    const call = data?.choices?.[0]?.message?.tool_calls?.[0];
-    if (!call?.function?.arguments) {
-      console.error("No tool call in response", JSON.stringify(data));
-      return new Response(JSON.stringify({ error: "AI did not return a structured paper" }), {
-        status: 500, headers: { ...corsHeaders, "Content-Type": "application/json" },
-      });
+
+    const parts =
+      data?.candidates?.[0]?.content?.parts ?? [];
+
+    const functionCall = parts.find(
+      (part: any) =>
+        part.functionCall?.name ===
+        "submit_question_paper"
+    );
+
+    if (!functionCall?.functionCall?.args) {
+      console.error(
+        "No structured function call returned:",
+        JSON.stringify(data)
+      );
+
+      return new Response(
+        JSON.stringify({
+          error:
+            "AI did not return a structured paper",
+        }),
+        {
+          status: 500,
+          headers: {
+            ...corsHeaders,
+            "Content-Type": "application/json",
+          },
+        }
+      );
     }
-    const parsed = JSON.parse(call.function.arguments);
+
+    const parsed = functionCall.functionCall.args;
 
     return new Response(JSON.stringify(parsed), {
-      status: 200, headers: { ...corsHeaders, "Content-Type": "application/json" },
+      status: 200,
+      headers: {
+        ...corsHeaders,
+        "Content-Type": "application/json",
+      },
     });
   } catch (e) {
-    console.error("generate-paper error", e);
-    return new Response(JSON.stringify({ error: e instanceof Error ? e.message : "Unknown error" }), {
-      status: 500, headers: { ...corsHeaders, "Content-Type": "application/json" },
-    });
+    console.error("generate-paper error:", e);
+
+    return new Response(
+      JSON.stringify({
+        error:
+          e instanceof Error
+            ? e.message
+            : "Unknown error",
+      }),
+      {
+        status: 500,
+        headers: {
+          ...corsHeaders,
+          "Content-Type": "application/json",
+        },
+      }
+    );
   }
 });

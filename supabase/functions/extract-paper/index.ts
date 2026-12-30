@@ -1,98 +1,182 @@
-import "https://deno.land/x/xhr@0.1.0/mod.ts";
+
 import { serve } from "https://deno.land/std@0.190.0/http/server.ts";
+import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
 
 const corsHeaders = {
   "Access-Control-Allow-Origin": "*",
-  "Access-Control-Allow-Headers": "authorization, x-client-info, apikey, content-type",
+  "Access-Control-Allow-Headers":
+    "authorization, x-client-info, apikey, content-type",
 };
 
+const MODEL = "gemini-3.8-flash";
+
+const SYSTEM_PROMPT =
+  "You extract clean text from question papers. Return only the extracted paper text — sections, questions, marks. Preserve numbering. Do not add commentary.";
+
 serve(async (req) => {
-  if (req.method === "OPTIONS") return new Response(null, { headers: corsHeaders });
+  if (req.method === "OPTIONS") {
+    return new Response(null, { headers: corsHeaders });
+  }
 
   try {
     const authHeader = req.headers.get("Authorization");
+
     if (!authHeader) {
       return new Response(JSON.stringify({ error: "Unauthorized" }), {
-        status: 401, headers: { ...corsHeaders, "Content-Type": "application/json" },
+        status: 401,
+        headers: { ...corsHeaders, "Content-Type": "application/json" },
       });
     }
-    const { createClient } = await import("https://esm.sh/@supabase/supabase-js@2");
-    const supabaseAuth = createClient(
-      Deno.env.get("SUPABASE_URL")!,
-      Deno.env.get("SUPABASE_ANON_KEY")!,
-    );
-    const { data: { user }, error: authError } = await supabaseAuth.auth.getUser(
-      authHeader.replace("Bearer ", ""),
-    );
+
+    const supabaseUrl = Deno.env.get("SUPABASE_URL");
+    const supabaseAnonKey = Deno.env.get("SUPABASE_ANON_KEY");
+
+    if (!supabaseUrl || !supabaseAnonKey) {
+      throw new Error("Supabase environment variables are not configured");
+    }
+
+    const supabaseAuth = createClient(supabaseUrl, supabaseAnonKey);
+
+    const { data: { user }, error: authError } =
+      await supabaseAuth.auth.getUser(
+        authHeader.replace(/^Bearer\s+/i, ""),
+      );
+
     if (authError || !user) {
       return new Response(JSON.stringify({ error: "Unauthorized" }), {
-        status: 401, headers: { ...corsHeaders, "Content-Type": "application/json" },
+        status: 401,
+        headers: { ...corsHeaders, "Content-Type": "application/json" },
       });
     }
 
-    const LOVABLE_API_KEY = Deno.env.get("LOVABLE_API_KEY");
-    if (!LOVABLE_API_KEY) throw new Error("LOVABLE_API_KEY not configured");
+    const GEMINI_API_KEY = Deno.env.get("GEMINI_API_KEY");
+
+    if (!GEMINI_API_KEY) {
+      throw new Error("GEMINI_API_KEY not configured");
+    }
 
     const { fileBase64, mimeType } = await req.json();
-    if (!fileBase64 || !mimeType) {
-      return new Response(JSON.stringify({ error: "fileBase64 and mimeType required" }), {
-        status: 400, headers: { ...corsHeaders, "Content-Type": "application/json" },
-      });
+
+    if (
+      typeof fileBase64 !== "string" ||
+      !fileBase64 ||
+      typeof mimeType !== "string" ||
+      !mimeType
+    ) {
+      return new Response(
+        JSON.stringify({ error: "fileBase64 and mimeType required" }),
+        {
+          status: 400,
+          headers: { ...corsHeaders, "Content-Type": "application/json" },
+        },
+      );
     }
 
-    const dataUrl = `data:${mimeType};base64,${fileBase64}`;
-
-    const aiResp = await fetch("https://ai.gateway.lovable.dev/v1/chat/completions", {
-      method: "POST",
-      headers: {
-        Authorization: `Bearer ${LOVABLE_API_KEY}`,
-        "Content-Type": "application/json",
+    const aiResp = await fetch(
+      `https://generativelanguage.googleapis.com/v1beta/models/${MODEL}:generateContent`,
+      {
+        method: "POST",
+        headers: {
+          "x-goog-api-key": GEMINI_API_KEY,
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify({
+          systemInstruction: {
+            parts: [{ text: SYSTEM_PROMPT }],
+          },
+          contents: [
+            {
+              role: "user",
+              parts: [
+                {
+                  text:
+                    "Extract the full text of this question paper. Preserve question numbers, section headings, and marks notation.",
+                },
+                {
+                  inlineData: {
+                    mimeType,
+                    data: fileBase64,
+                  },
+                },
+              ],
+            },
+          ],
+        }),
       },
-      body: JSON.stringify({
-        model: "google/gemini-2.5-pro",
-        messages: [
-          {
-            role: "system",
-            content: "You extract clean text from question papers. Return only the extracted paper text — sections, questions, marks. Preserve numbering. Do not add commentary.",
-          },
-          {
-            role: "user",
-            content: [
-              { type: "text", text: "Extract the full text of this question paper. Preserve question numbers, section headings, and marks notation." },
-              { type: "image_url", image_url: { url: dataUrl } },
-            ],
-          },
-        ],
-      }),
-    });
+    );
 
     if (aiResp.status === 429) {
-      return new Response(JSON.stringify({ error: "Rate limit reached. Try again shortly." }), {
-        status: 429, headers: { ...corsHeaders, "Content-Type": "application/json" },
-      });
+      return new Response(
+        JSON.stringify({
+          error: "Rate limit reached. Try again shortly.",
+        }),
+        {
+          status: 429,
+          headers: { ...corsHeaders, "Content-Type": "application/json" },
+        },
+      );
     }
-    if (aiResp.status === 402) {
-      return new Response(JSON.stringify({ error: "AI credits exhausted." }), {
-        status: 402, headers: { ...corsHeaders, "Content-Type": "application/json" },
-      });
+
+    if (aiResp.status === 403) {
+      console.error("Gemini API access denied");
+      return new Response(
+        JSON.stringify({
+          error: "Gemini API access denied. Check API key and permissions.",
+        }),
+        {
+          status: 403,
+          headers: { ...corsHeaders, "Content-Type": "application/json" },
+        },
+      );
     }
+
     if (!aiResp.ok) {
-      const t = await aiResp.text();
-      console.error("OCR error", aiResp.status, t);
-      return new Response(JSON.stringify({ error: "Extraction failed" }), {
-        status: 500, headers: { ...corsHeaders, "Content-Type": "application/json" },
-      });
+      const errorDetails = await aiResp.text();
+      console.error("Gemini extraction error:", aiResp.status, errorDetails);
+
+      return new Response(
+        JSON.stringify({ error: "Extraction failed" }),
+        {
+          status: 500,
+          headers: { ...corsHeaders, "Content-Type": "application/json" },
+        },
+      );
     }
 
     const data = await aiResp.json();
-    const text = data?.choices?.[0]?.message?.content ?? "";
+
+    const text =
+      data?.candidates?.[0]?.content?.parts
+        ?.map((part: { text?: string }) => part.text ?? "")
+        .join("") ?? "";
+
+    if (!text) {
+      console.error("Gemini returned no extracted text:", data?.promptFeedback);
+
+      return new Response(
+        JSON.stringify({ error: "No text could be extracted from this file." }),
+        {
+          status: 422,
+          headers: { ...corsHeaders, "Content-Type": "application/json" },
+        },
+      );
+    }
+
     return new Response(JSON.stringify({ text }), {
-      status: 200, headers: { ...corsHeaders, "Content-Type": "application/json" },
+      status: 200,
+      headers: { ...corsHeaders, "Content-Type": "application/json" },
     });
   } catch (e) {
-    console.error("extract-paper error", e);
-    return new Response(JSON.stringify({ error: e instanceof Error ? e.message : "Unknown error" }), {
-      status: 500, headers: { ...corsHeaders, "Content-Type": "application/json" },
-    });
+    console.error("extract-paper error:", e);
+
+    return new Response(
+      JSON.stringify({
+        error: e instanceof Error ? e.message : "Unknown error",
+      }),
+      {
+        status: 500,
+        headers: { ...corsHeaders, "Content-Type": "application/json" },
+      },
+    );
   }
 });
